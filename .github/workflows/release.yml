@@ -1,0 +1,70 @@
+# LUMORA release workflow.
+#
+# Runs the test suite, produces an ad-hoc-signed Release build, and attaches
+# LUMORA.zip to a GitHub release when a v* tag is pushed. Signed and notarized
+# distribution is performed with scripts/notarize.sh and the credentials
+# described in docs/BUILD.md; this workflow does not assume any secrets.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run tests
+        run: |
+          xcodebuild test \
+            -project LUMORA.xcodeproj \
+            -scheme LUMORA \
+            -configuration Debug \
+            -derivedDataPath .build \
+            -destination "platform=macOS"
+
+      - name: Build Release
+        run: |
+          xcodebuild \
+            -project LUMORA.xcodeproj \
+            -scheme LUMORA \
+            -configuration Release \
+            -derivedDataPath .build \
+            -destination "platform=macOS" \
+            build
+
+      - name: Package artifact
+        run: |
+          ditto -c -k --keepParent ".build/Build/Products/Release/LUMORA.app" "LUMORA.zip"
+          shasum -a 256 "LUMORA.zip" | tee LUMORA.zip.sha256
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LUMORA
+          path: |
+            LUMORA.zip
+            LUMORA.zip.sha256
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            LUMORA.zip
+            LUMORA.zip.sha256
+          generate_release_notes: true
