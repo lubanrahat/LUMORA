@@ -379,6 +379,35 @@ The script prints the notary log. Common causes are a missing hardened runtime, 
 
 The app is not signed with a Developer ID, not notarized, or the ticket was not stapled. Do not disable Gatekeeper. Rerun `./scripts/notarize.sh`.
 
+### `brew install` fails with HTTP 404 for `LUMORA.zip`
+
+This is expected before the first release is published. The cask URL is:
+
+```text
+https://github.com/lubanrahat/LUMORA/releases/download/v0.1.0/LUMORA.zip
+```
+
+It returns 404 when the `v0.1.0` release, or the `LUMORA.zip` asset on that release, does not exist. Confirm the current state:
+
+```sh
+curl -sS https://api.github.com/repos/lubanrahat/LUMORA/releases
+git ls-remote --tags origin
+```
+
+An empty release list and no `v0.1.0` tag mean the cask cannot install yet. Do not change the URL to a file that does not exist and do not remove the checksum. Publish the signed and notarized release first, then update the tap with its checksum.
+
+A locally force-tapped staging copy also produces this error. Check where the tap is coming from:
+
+```sh
+ls -ld /opt/homebrew/Library/Taps/lubanrahat/homebrew-lumora
+```
+
+If that path is a local checkout rather than a clone of a real remote, you are testing the staging cask, not a published tap. To test the app before the release exists, run the built app directly:
+
+```sh
+open build/export/LUMORA.app
+```
+
 ### The cask checksum does not match
 
 Download `LUMORA.zip` and `LUMORA.zip.sha256` from the same release, verify with `shasum -a 256 -c LUMORA.zip.sha256`, and regenerate the cask with the release checksum.
