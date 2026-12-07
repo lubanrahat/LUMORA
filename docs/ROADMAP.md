@@ -1,6 +1,6 @@
 # LUMORA Roadmap
 
-## Shipped — version 1.0
+## Initial release — version 0.1.0
 
 The first release is feature-complete across all 18 modules.
 
@@ -36,12 +36,12 @@ The first release is feature-complete across all 18 modules.
 ## Release checklist
 
 - [ ] Run the manual verification checklist in [TESTING.md](TESTING.md) on a clean macOS account.
-- [x] Build Release with `./scripts/build-release.sh`.
-- [ ] Optionally sign with Developer ID and notarize with `./scripts/notarize.sh`.
+- [ ] Sign, notarize, staple, and package with `./scripts/notarize.sh`.
 - [ ] Confirm no analytics, accounts, or unexpected network calls (only update checks and user-opened links).
 - [ ] Verify permission copy matches the actual TCC prompts on macOS 13, 14, and the current release.
-- [ ] Confirm the Homebrew token `lumora` is still free, fill `Casks/lumora.rb`, and publish the tap.
-- [ ] Tag the release and publish the source and `LUMORA.zip` alongside each other.
+- [ ] Tag `v0.1.0`, publish the source and `LUMORA.zip` + `LUMORA.zip.sha256`, and confirm the release workflow succeeds.
+- [ ] Update `lubanrahat/homebrew-lumora` with the real release checksum, audit the cask, and install-test `brew install --cask lubanrahat/lumora/lumora`.
+- [ ] Confirm the Homebrew cask token `lumora` remains free before publishing the tap.
 
 ## Near-term work
 

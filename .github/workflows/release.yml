@@ -1,32 +1,105 @@
-# LUMORA release workflow.
-#
-# Runs the test suite, produces an ad-hoc-signed Release build, and attaches
-# LUMORA.zip to a GitHub release when a v* tag is pushed. Signed and notarized
-# distribution is performed with scripts/notarize.sh and the credentials
-# described in docs/BUILD.md; this workflow does not assume any secrets.
-
 name: Release
 
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-and-release:
+  release:
+    name: Build, sign, notarize, and publish
     runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
+      DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+      DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+      KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+
     steps:
-      - name: Check out
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Show toolchain
+      - name: Validate tag and required credentials
         run: |
+          set -euo pipefail
+
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a supported vMAJOR.MINOR.PATCH version."
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          missing=0
+          for name in APPLE_TEAM_ID APPLE_ID APPLE_APP_SPECIFIC_PASSWORD DEVELOPER_ID_APPLICATION; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required secret $name is not configured."
+              missing=1
+            fi
+          done
+
+          if [[ -n "${DEVELOPER_ID_APPLICATION_P12_BASE64:-}" ]]; then
+            for name in DEVELOPER_ID_APPLICATION_P12_PASSWORD KEYCHAIN_PASSWORD; do
+              if [[ -z "${!name:-}" ]]; then
+                echo "::error::Required secret $name is not configured for P12 import."
+                missing=1
+              fi
+            done
+          elif ! security find-identity -v -p codesigning | grep -Fq -- "${DEVELOPER_ID_APPLICATION:-}"; then
+            echo "::error::No Developer ID certificate is installed and DEVELOPER_ID_APPLICATION_P12_BASE64 is empty."
+            missing=1
+          fi
+
+          if [[ "$missing" -ne 0 ]]; then
+            echo "::error::Configure the secrets documented in docs/HOMEBREW_DISTRIBUTION.md before tagging."
+            exit 1
+          fi
+
+      - name: Show toolchain and validate project
+        run: |
+          set -euo pipefail
           xcodebuild -version
           swift --version
+          if ! xcodebuild -list -project LUMORA.xcodeproj >/dev/null 2>&1; then
+            echo "::error::This project requires Xcode 27 or newer (modern project.xcproj format)."
+            exit 1
+          fi
+
+      - name: Import Developer ID certificate
+        if: env.DEVELOPER_ID_APPLICATION_P12_BASE64 != ''
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/lumora-signing.keychain-db"
+          P12="$RUNNER_TEMP/lumora-signing.p12"
+
+          : "${DEVELOPER_ID_APPLICATION_P12_PASSWORD:?missing P12 password}"
+          : "${KEYCHAIN_PASSWORD:?missing keychain password}"
+
+          printf '%s' "$DEVELOPER_ID_APPLICATION_P12_BASE64" | base64 --decode > "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" \
+            -k "$KEYCHAIN" \
+            -P "$DEVELOPER_ID_APPLICATION_P12_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security \
+            -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$P12"
 
       - name: Run tests
         run: |
@@ -37,34 +110,98 @@ jobs:
             -derivedDataPath .build \
             -destination "platform=macOS"
 
-      - name: Build Release
-        run: |
-          xcodebuild \
-            -project LUMORA.xcodeproj \
-            -scheme LUMORA \
-            -configuration Release \
-            -derivedDataPath .build \
-            -destination "platform=macOS" \
-            build
+      - name: Build, sign, notarize, staple, and package
+        env:
+          VERSION: ${{ env.VERSION }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./scripts/notarize.sh
 
-      - name: Package artifact
+      - name: Verify release artifact
         run: |
-          ditto -c -k --keepParent ".build/Build/Products/Release/LUMORA.app" "LUMORA.zip"
-          shasum -a 256 "LUMORA.zip" | tee LUMORA.zip.sha256
+          set -euo pipefail
+          APP="build/export/LUMORA.app"
+          ZIP="dist/LUMORA.zip"
 
-      - name: Upload workflow artifact
+          test -d "$APP"
+          test -s "$ZIP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=4 "$APP" 2>&1 | grep -Fq "Authority=Developer ID Application"
+          spctl --assess --type execute --verbose=4 "$APP"
+          lipo -info "$APP/Contents/MacOS/LUMORA" | tee /tmp/lumora-arch.txt
+          grep -q "arm64" /tmp/lumora-arch.txt
+          grep -q "x86_64" /tmp/lumora-arch.txt
+
+          ROOTS="$(unzip -Z1 "$ZIP" | awk -F/ 'NF { print $1 }' | sort -u)"
+          if printf '%s\n' "$ROOTS" | grep -vxE 'LUMORA\.app|__MACOSX' | grep -q .; then
+            echo "::error::LUMORA.zip has an unexpected top-level entry."
+            exit 1
+          fi
+          unzip -tq "$ZIP"
+
+          SHA256="$(shasum -a 256 "$ZIP" | awk '{ print $1 }')"
+          echo "SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "Verified SHA-256: $SHA256"
+
+      - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LUMORA
+          name: LUMORA-${{ env.VERSION }}
           path: |
-            LUMORA.zip
-            LUMORA.zip.sha256
+            dist/LUMORA.zip
+            dist/LUMORA.zip.sha256
+          if-no-files-found: error
 
-      - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            LUMORA.zip
-            LUMORA.zip.sha256
-          generate_release_notes: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${VERSION}"
+          SHA256="${SHA256}"
+
+          cat > release-notes.md <<EOF
+          # LUMORA ${VERSION}
+
+          Native macOS cleaner and optimization utility. Requires macOS 13 or later.
+
+          ## Verification
+
+          SHA-256: \`${SHA256}\`
+
+          \`\`\`sh
+          shasum -a 256 LUMORA.zip
+          \`\`\`
+
+          ## Install with Homebrew
+
+          \`\`\`sh
+          brew install --cask lubanrahat/lumora/lumora
+          \`\`\`
+
+          The cask is updated after the release is published. Until then, download
+          \`LUMORA.zip\` and verify the checksum above.
+          EOF
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/LUMORA.zip \
+              dist/LUMORA.zip.sha256 \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+            gh release edit "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --notes-file release-notes.md
+          else
+            gh release create "$TAG" \
+              dist/LUMORA.zip \
+              dist/LUMORA.zip.sha256 \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "LUMORA ${VERSION}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi
+
+      - name: Remove temporary keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/lumora-signing.keychain-db" 2>/dev/null || true

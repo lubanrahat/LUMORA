@@ -1,6 +1,7 @@
 # Build and artifact locations
 .build/
 build/
+dist/
 DerivedData/
 *.xcarchive
 *.dSYM

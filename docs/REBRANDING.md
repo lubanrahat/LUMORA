@@ -106,16 +106,21 @@ brew info --cask lumora       → Error: Cask 'lumora' is unavailable: No Cask w
 
 This shows no conflict in the current official Homebrew cask API on this machine. Availability in third-party taps cannot be guaranteed; run `brew search --cask lumora` again immediately before publishing.
 
-The template at `Casks/lumora.rb` uses placeholders for version, SHA-256, download URL, and homepage. No release URL or checksum was invented.
+The cask is staged at `../homebrew-lumora/Casks/lumora.rb` with a pending checksum because no signed release exists yet. It has deliberately not been published. The tap repository `lubanrahat/homebrew-lumora` does not exist yet; see [HOMEBREW_DISTRIBUTION.md](HOMEBREW_DISTRIBUTION.md) for the exact creation and first-push procedure.
 
 ## Distribution files added
 
-- `Casks/lumora.rb`: Homebrew cask template (`lumora`, `LUMORA.app`, zap paths under `com.lumora.mac`).
-- `.github/workflows/release.yml`: runs tests, builds Release, packages `LUMORA.zip` with a SHA-256 file, and attaches both to a GitHub release on `v*` tags.
+- `../homebrew-lumora/`: separate tap repository contents (`Casks/lumora.rb`, README, MIT license) staged for `lubanrahat/homebrew-lumora`. The cask checksum is pending until the signed release exists.
+- `.github/workflows/release.yml`: runs tests, archives a universal Release build, Developer ID signs, notarizes, staples, verifies, packages `LUMORA.zip` + SHA-256, and publishes a GitHub Release on `v*` tags. It fails during preflight when required secrets are missing.
+- `.github/workflows/update-homebrew-tap.yml`: manual workflow that verifies a release asset and checksum, updates the tap cask, audits it, and pushes the tap with a scoped `TAP_GITHUB_TOKEN`.
+- `scripts/package-app-for-homebrew.sh`: validates the app, creates a correctly rooted `LUMORA.zip`, and writes the checksum.
+- `scripts/notarize.sh`: Developer ID archive/export, notarization, stapling, Gatekeeper verification, and packaging.
+- `scripts/update-homebrew-cask.sh`: writes a cask only from a real 64-character checksum and optionally audits it.
 - `scripts/generate-app-icon.swift`: regenerates the placeholder icon set.
 - `docs/BRANDING.md`: identity, placeholder-icon replacement steps, palette, and in-app brand surfaces.
+- `docs/HOMEBREW_DISTRIBUTION.md`: complete signing, notarization, release, tap, and troubleshooting runbook.
 
-The workflow uses `macos-latest` because the project's modern `project.xcproj` format requires a current Xcode. It builds ad-hoc signed by design; public distribution still needs the Developer ID and notarization steps in [BUILD.md](BUILD.md). No secrets are assumed.
+The release workflow uses `macos-latest` because the project's modern `project.xcproj` format requires Xcode 27 or newer; it fails clearly if the runner cannot open the project. It never publishes an ad-hoc build. No credentials are committed, and the workflow does not claim success when secrets are unavailable.
 
 ## Verification
 

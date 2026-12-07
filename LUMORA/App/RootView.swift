@@ -268,7 +268,7 @@ private struct ToolbarHealthPill: View {
 
 extension Bundle {
     var shortVersion: String {
-        (infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        (infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
     }
 
     var buildNumber: String {

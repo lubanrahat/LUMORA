@@ -58,13 +58,17 @@ The app is ad-hoc signed by default, which is fine for local use. See [docs/BUIL
 
 Locally built ad-hoc apps run on the Mac that built them. A downloaded build should be Developer ID signed and notarized; if you are testing an unnotarized preview, macOS may require right-clicking the app and choosing **Open** once. Do not disable Gatekeeper globally.
 
-## Homebrew (future distribution)
+## Homebrew
 
-A cask template is provided at [`Casks/lumora.rb`](Casks/lumora.rb). It deliberately contains placeholders for the version, checksum, download URL, and project URL so no release data is invented. After publishing a tap and a `LUMORA.zip` release artifact, fill those values in and install with:
+LUMORA is prepared for Homebrew distribution from the `lubanrahat/homebrew-lumora` tap. Once the signed and notarized `v0.1.0` release is published and the cask contains the real release checksum:
 
 ```sh
-brew install --cask <your-tap>/lumora
+brew install --cask lubanrahat/lumora/lumora
+brew upgrade --cask lumora
+brew uninstall --cask lumora
 ```
+
+The cask is not published before the real release artifact and SHA-256 exist. See [docs/HOMEBREW_DISTRIBUTION.md](docs/HOMEBREW_DISTRIBUTION.md) for the complete release, signing, notarization, packaging, tap, and troubleshooting procedure.
 
 ## Upgrading from the previous NOVA build
 
@@ -81,6 +85,7 @@ See [docs/REBRANDING.md](docs/REBRANDING.md) for the complete migration notes.
 - [Privacy](docs/PRIVACY.md)
 - [Build, sign, and notarize](docs/BUILD.md)
 - [Testing](docs/TESTING.md)
+- [Homebrew distribution and release pipeline](docs/HOMEBREW_DISTRIBUTION.md)
 - [Rebranding and migration report](docs/REBRANDING.md)
 - [Roadmap and design decisions](docs/ROADMAP.md)
 

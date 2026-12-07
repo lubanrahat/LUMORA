@@ -77,3 +77,21 @@ On a macOS runner with Xcode installed:
 ```
 
 No signing identity is required for the test or Release compile steps.
+
+## Distribution validation
+
+After a signed and notarized release exists:
+
+```sh
+REQUIRE_DEVELOPER_ID=1 ./scripts/package-app-for-homebrew.sh build/export/LUMORA.app dist
+codesign --verify --deep --strict --verbose=2 build/export/LUMORA.app
+spctl --assess --type execute --verbose=4 build/export/LUMORA.app
+shasum -a 256 -c dist/LUMORA.zip.sha256
+brew tap --force lubanrahat/lumora /path/to/homebrew-lumora
+brew trust --tap lubanrahat/lumora
+brew audit --cask lubanrahat/lumora/lumora
+```
+
+Homebrew 7 no longer accepts a cask file path for `brew audit`; tap the local tap first as shown. The `--new` audit includes official-repository eligibility checks that a new third-party tap is not expected to satisfy.
+
+Cask installation and launch must be tested separately on a clean macOS account or VM. See [HOMEBREW_DISTRIBUTION.md](HOMEBREW_DISTRIBUTION.md).
